@@ -35,7 +35,7 @@ def match_market(results: list[dict[str, Any]], commodity: str,
     mode 'buy' = station has supply (we buy); 'sell' = station has demand.
     Never invents stock: only rows present in each station's market list.
     """
-    want = commodity.strip().lower()
+    want = normalize_commodity_name(commodity)
     out: list[dict[str, Any]] = []
     for r in results:
         if large_pad_only and not r.get("has_large_pad"):
@@ -43,7 +43,7 @@ def match_market(results: list[dict[str, Any]], commodity: str,
         for c in (r.get("market") or []):
             if not isinstance(c, dict):
                 continue
-            if want not in str(c.get("commodity", "")).lower():
+            if want not in normalize_commodity_name(c.get("commodity")):
                 continue
             qty = int(c.get("supply") or 0) if mode == "buy" else int(c.get("demand") or 0)
             if qty < min_qty:
@@ -187,7 +187,13 @@ def slim_station(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-RATING_LETTER = {1: "E", 2: "D", 3: "C", 4: "B", 5: "A"}
+def normalize_commodity_name(name: str | None) -> str:
+    """Normalize commodity name: strip $..._name; prefix/suffix, lowercase, no spaces."""
+    s = str(name or "")
+    # Handle $steel_name; format
+    if s.startswith("$") and s.endswith("_name;"):
+        s = s[1:-6]  # strip $ and _name;
+    return s.replace(" ", "").lower()
 
 
 def label_stored_symbol(symbol: str | None) -> str:
@@ -199,12 +205,30 @@ def label_stored_symbol(symbol: str | None) -> str:
     """
     import re
     s = str(symbol or "")
-    m = re.search(r"\$?int_(\w+?)_size(\d)_class(\d)", s)
-    if not m:
-        return s
-    pretty = m.group(1).replace("_", " ")
-    rating = RATING_LETTER.get(int(m.group(3)), "?")
-    return f"{m.group(2)}{rating} {pretty}".strip()
+    
+    # Handle hpt_ weapons (e.g., $hpt_pulselaser_fixed_small_name;)
+    m = re.search(r"\$?hpt_(\w+?)_(fixed|turret|gimbal)_(\w+)_name;", s)
+    if m:
+        weapon_type = m.group(1).replace("_", " ")
+        mount = m.group(2)
+        size = m.group(3)
+        return f"{size.capitalize()} {mount.capitalize()} {weapon_type}"
+    
+    # Handle standard int_ modules (including engineered variants like overcharge)
+    m = re.search(r"\$?int_([\w_]+?)_size(\d)_class(\d)", s)
+    if m:
+        # Remove engineering suffixes like _overcharge, _armoured, etc. for display
+        base_name = m.group(1)
+        # Split on common engineering prefixes
+        for prefix in ("overcharge_", "armoured_", "low_emissions_", "high_capacity_", "lightweight_", "guardian_"):
+            if base_name.startswith(prefix):
+                base_name = base_name[len(prefix):]
+                break
+        pretty = base_name.replace("_", " ")
+        rating = RATING_LETTER.get(int(m.group(3)), "?")
+        return f"{m.group(2)}{rating} {pretty}".strip()
+    
+    return s
 
 
 def match_stored(stations: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
@@ -241,14 +265,14 @@ def match_multi_supply(results: list[dict[str, Any]],
     for one full load. Returns stations covering at least one need, richest
     coverage first, then nearest. Never invents stock: only listed rows.
     """
-    want = {k.strip().lower(): int(v) for k, v in needs.items() if int(v) > 0}
+    want = {normalize_commodity_name(k): int(v) for k, v in needs.items() if int(v) > 0}
     out: list[dict[str, Any]] = []
     for r in results:
         if large_pad_only and not r.get("has_large_pad"):
             continue
         if orbital_only and r.get("is_planetary"):
             continue
-        market = {str(c.get("commodity", "")).lower(): c
+        market = {normalize_commodity_name(c.get("commodity")): c
                   for c in (r.get("market") or []) if isinstance(c, dict)}
         covered: dict[str, Any] = {}
         for name, minimum in want.items():

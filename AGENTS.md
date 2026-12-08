@@ -127,3 +127,35 @@ p = spansh.search_stations(
 4. **Examples of past promotions:** `find_local_opportunities` (trade/mission/exobio
     classifier), `get_colony_progress` (depot scoreboard + pace/ETA), `get_exobiology_samples`
     (exobiology sample discovery) |
+
+### Roll-up (release checklist)
+When a set of fixes is ready to ship:
+1. Update docs: `README.md` tool tables, `AGENTS.md` tool tables + notes
+2. `git add -A && git commit -m "<summary>"`
+3. `git push origin master`
+4. Create GitHub Release: tag `v<major>.<minor>.<patch>`, title = commit summary, body = changelog
+
+---
+
+## Known Issues / Future Fixes (for next agent)
+
+### Journal Parser Gaps
+- [ ] **Fuel Tank capacity**: `cargo_capacity_of_modules()` sums cargo racks only; Fuel Tank (`int_fueltank_sizeX_classY`) not parsed → affects range calculations. Add `FUEL_TANK_T_BY_CLASS = {1: 2, 2: 4, 3: 8, 4: 16, 5: 32, 6: 64, 7: 128, 8: 256}` equivalent and include in ship capacity info.
+- [ ] **Guardian module symbols**: StoredModules may contain `$int_guardian_<module>_sizeX_classY_name;` — current regex in `label_stored_symbol()` strips one prefix but may need iterative stripping.
+- [ ] **Engineering variants**: Modules like `int_shieldgenerator_biweave_size6_class4` (biweave), `int_shieldgenerator_prismatic_size6_class4` (prismatic), `int_shieldgenerator_reactive_size6_class4` (reactive) — regex should handle multiple engineering prefixes cleanly.
+- [ ] **Military/Reactive/Prismatic/Bi-weave shield variants**: Not yet seen in journals but exist in game; ensure symbol parser handles generically.
+
+### Market/Commodity Gaps
+- [ ] **Commodity name normalization in stored modules**: `get_stored_modules()` returns raw symbols; could add normalized commodity names for consistency.
+- [ ] **Spansh market snapshot age warning**: Current tools note "verify in-game" but don't auto-flag snapshots >7 days as stale (per standing rule). Consider adding `market_age_days` field.
+
+### Outfitting/Module Gaps
+- [ ] **Module `ed_symbol` parsing in `find_module`**: Spansh outfitting uses `ed_symbol` like `Int_PowerPlant_Size5_Class5` — current `match_module()` searches raw name/ed_symbol but doesn't normalize. Could add parser similar to journal symbols.
+
+### Testing / Validation
+- [ ] **Unit tests for `cargo_capacity_of_modules()`**: Add `tests/test_journal.py` with fixtures for standard + large racks, fuel tanks, mixed loads.
+- [ ] **Unit tests for `label_stored_symbol()`**: Cover standard, hpt_ weapons, engineered variants, guardian modules.
+- [ ] **Unit tests for `normalize_commodity_name()`**: Cover `$steel_name;`, `steel`, `Steel`, `LOW TEMP DIAMOND` variants.
+
+### Documentation
+- [ ] Update `AGENTS.md` tool table if new tools added (e.g., fuel capacity, module symbol lookup).
