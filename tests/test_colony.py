@@ -1,5 +1,13 @@
 """Tests for colony scoreboard, module acquisition flags, station slimming."""
-from ed_mcp.logic.colonisation import summarise_depot, summarise_progress
+from ed_mcp.logic.colonisation import (
+    summarise_depot,
+    summarise_progress,
+    summarise_orbital_depot,
+    summarise_orbital_progress,
+    get_orbital_tier_by_cp,
+    get_next_orbital_tier,
+    ORBITAL_STATION_TIERS,
+)
 from ed_mcp.logic.trade import (
     label_stored_symbol,
     match_module,
@@ -186,3 +194,167 @@ def test_match_multi_supply_full_cover_first():
                   has_large_pad=False)],
         {"Steel": 2000, "Titanium": 2000}, large_pad_only=True)
     assert hits_pad == []
+
+
+# --- Orbital station tests ---
+
+def _orbital_depot():
+    return {
+        "timestamp": "2026-12-11T10:00:00Z",
+        "event": "OrbitalStationConstructionDepot",
+        "ConstructionProgress": 0.25,
+        "ConstructionComplete": False,
+        "ConstructionFailed": False,
+        "ResourcesRequired": [
+            {"Name": "Steel", "Name_Localised": "Steel", "RequiredAmount": 50000, "ProvidedAmount": 12500, "Payment": 5000},
+            {"Name": "Titanium", "Name_Localised": "Titanium", "RequiredAmount": 30000, "ProvidedAmount": 7500, "Payment": 6000},
+            {"Name": "Aluminium", "Name_Localised": "Aluminium", "RequiredAmount": 20000, "ProvidedAmount": 5000, "Payment": 3500},
+            {"Name": "Polymers", "Name_Localised": "Polymers", "RequiredAmount": 10000, "ProvidedAmount": 2500, "Payment": 800},
+            {"Name": "Construction Components", "Name_Localised": "Construction Components", "RequiredAmount": 5000, "ProvidedAmount": 1250, "Payment": 15000},
+        ],
+    }
+
+
+def test_orbital_tier_definitions():
+    assert len(ORBITAL_STATION_TIERS) == 4
+    assert ORBITAL_STATION_TIERS[0]["tier"] == 1
+    assert ORBITAL_STATION_TIERS[0]["name"] == "Orbital Port"
+    assert ORBITAL_STATION_TIERS[0]["class"] == "Orbis"
+    assert ORBITAL_STATION_TIERS[0]["cp_target"] == 50000
+    assert ORBITAL_STATION_TIERS[3]["tier"] == 4
+    assert ORBITAL_STATION_TIERS[3]["name"] == "Dodec Starport"
+    assert ORBITAL_STATION_TIERS[3]["class"] == "Dodec"
+    assert ORBITAL_STATION_TIERS[3]["cp_target"] == 600000
+
+
+def test_get_orbital_tier_by_cp():
+    # Before tier 1
+    assert get_orbital_tier_by_cp(0) is None
+    assert get_orbital_tier_by_cp(25000) is None
+    # Tier 1 complete
+    tier = get_orbital_tier_by_cp(50000)
+    assert tier is not None and tier["tier"] == 1
+    # Tier 2 range
+    tier = get_orbital_tier_by_cp(100000)
+    assert tier is not None and tier["tier"] == 1
+    tier = get_orbital_tier_by_cp(150000)
+    assert tier is not None and tier["tier"] == 2
+    # Tier 3 range
+    tier = get_orbital_tier_by_cp(300000)
+    assert tier is not None and tier["tier"] == 3
+    # Tier 4 (Dodec)
+    tier = get_orbital_tier_by_cp(600000)
+    assert tier is not None and tier["tier"] == 4
+    assert tier["class"] == "Dodec"
+    # Beyond Dodec
+    tier = get_orbital_tier_by_cp(800000)
+    assert tier is not None and tier["tier"] == 4
+
+
+def test_get_next_orbital_tier():
+    # Not started
+    next_t = get_next_orbital_tier(None)
+    assert next_t is not None and next_t["tier"] == 1
+    # After tier 1
+    next_t = get_next_orbital_tier(1)
+    assert next_t is not None and next_t["tier"] == 2
+    # After tier 2
+    next_t = get_next_orbital_tier(2)
+    assert next_t is not None and next_t["tier"] == 3
+    # After tier 3
+    next_t = get_next_orbital_tier(3)
+    assert next_t is not None and next_t["tier"] == 4
+    # After tier 4 (complete)
+    next_t = get_next_orbital_tier(4)
+    assert next_t is None
+
+
+def test_summarise_orbital_depot():
+    board = summarise_orbital_depot(_orbital_depot())
+    assert board["total_required"] == 115000
+    assert board["total_provided"] == 28750
+    assert board["total_remaining"] == 86250
+    assert board["overall_pct"] == 25.0
+    assert board["total_cp_earned"] == 28750
+    assert board["lines_total"] == 5
+    assert board["lines_complete"] == 0
+    # Check CP earned per commodity
+    steel = next(r for r in board["resources"] if r["commodity"] == "Steel")
+    assert steel["cp_earned"] == 12500
+    assert steel["remaining"] == 37500
+
+
+def test_summarise_orbital_progress():
+    depots = [_orbital_depot()]
+    contribs = [
+        {"timestamp": "2026-12-10T10:00:00Z", "event": "OrbitalStationContribution",
+         "Contributions": [{"Name": "Steel", "Amount": 1000}, {"Name": "Titanium", "Amount": 500}]},
+        {"timestamp": "2026-12-11T08:00:00Z", "event": "OrbitalStationContribution",
+         "Contributions": [{"Name": "Steel", "Amount": 2000}]},
+    ]
+    claims = [
+        {"timestamp": "2026-10-06T17:45:47Z", "event": "ColonisationSystemClaim", "StarSystem": "Col 359 Sector IZ-T a20-2"},
+        {"timestamp": "2026-10-06T18:11:35Z", "event": "ColonisationBeaconDeployed"},
+    ]
+    out = summarise_orbital_progress(depots, contribs, claims, now_iso="2026-12-11T10:00:00Z")
+    assert out["found"] is True
+    assert out["claimed_system"] == "Col 359 Sector IZ-T a20-2"
+    assert out["your_contributed_t"] == 3500
+    assert out["total_cp_earned"] == 28750
+    # Orbital station specific fields
+    orbital = out["orbital_station"]
+    assert orbital["current_tier"] == 0  # Not yet reached tier 1 (50k CP)
+    assert orbital["current_tier_name"] == "Not Started"
+    assert orbital["next_tier"] == 1
+    assert orbital["next_tier_name"] == "Orbital Port"
+    assert orbital["next_tier_class"] == "Orbis"
+    assert orbital["cp_to_next_tier"] == 21250  # 50000 - 28750
+    assert orbital["is_dodec"] is False
+    # Check all tiers present
+    assert len(orbital["tiers"]) == 4
+
+
+def test_summarise_orbital_progress_tier_2():
+    """Test orbital progress when tier 1 is complete (50k+ CP)."""
+    depot = _orbital_depot()
+    # Increase provided amounts to reach tier 2
+    for r in depot["ResourcesRequired"]:
+        r["ProvidedAmount"] = int(r["RequiredAmount"] * 0.6)  # 60% = 69000 CP
+    depots = [depot]
+    contribs = [
+        {"timestamp": "2026-12-10T10:00:00Z", "event": "OrbitalStationContribution",
+         "Contributions": [{"Name": "Steel", "Amount": 5000}]},
+    ]
+    claims = [
+        {"timestamp": "2026-10-06T17:45:47Z", "event": "ColonisationSystemClaim", "StarSystem": "Test System"},
+    ]
+    out = summarise_orbital_progress(depots, contribs, claims, now_iso="2026-12-11T10:00:00Z")
+    orbital = out["orbital_station"]
+    assert orbital["current_tier"] == 1  # Tier 1 complete (Orbital Port)
+    assert orbital["current_tier_name"] == "Orbital Port"
+    assert orbital["next_tier"] == 2
+    assert orbital["next_tier_name"] == "Ocellus Starport"
+    assert orbital["cp_to_current_tier"] == 0  # Already met
+    assert orbital["cp_to_next_tier"] == orbital["next_tier_cp_target"] - orbital["cp_earned"]
+
+
+def test_summarise_orbital_progress_dodec():
+    """Test orbital progress when Dodec tier is reached."""
+    depot = _orbital_depot()
+    # Set very high provided to reach Dodec (600k CP needed)
+    # Total required = 115000, so need ~5.2x to reach 600k
+    for r in depot["ResourcesRequired"]:
+        r["ProvidedAmount"] = r["RequiredAmount"] * 6  # ~690k CP
+    depots = [depot]
+    contribs = []
+    claims = [
+        {"timestamp": "2026-10-06T17:45:47Z", "event": "ColonisationSystemClaim", "StarSystem": "Test System"},
+    ]
+    out = summarise_orbital_progress(depots, contribs, claims, now_iso="2026-12-11T10:00:00Z")
+    orbital = out["orbital_station"]
+    assert orbital["current_tier"] == 4
+    assert orbital["current_tier_name"] == "Dodec Starport"
+    assert orbital["current_tier_class"] == "Dodec"
+    assert orbital["is_dodec"] is True
+    assert orbital["next_tier"] is None
+    assert orbital["next_tier_name"] is None

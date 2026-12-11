@@ -642,6 +642,112 @@ def get_colony_progress(journal_dir: str | None = None) -> dict[str, Any]:
 
 
 @mcp.tool()
+def get_orbital_station_progress(journal_dir: str | None = None) -> dict[str, Any]:
+    """Orbital station construction progress from your journals.
+
+    Reads OrbitalStationConstructionDepot events (whole construction site
+    manifest, all haulers) plus OrbitalStationContribution events (yours only).
+    Returns current tier (Orbital Port → Ocellus → Coriolis → Dodec), CP earned,
+    next tier target, per-commodity requirements, and delivery pace/ETA.
+    """
+    try:
+        return {"ok": True, **journal_p.get_orbital_station_progress(journal_dir)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+@mcp.tool()
+def get_orbital_station_shopping_list(journal_dir: str | None = None,
+                                      search_radius_ly: float = 50.0,
+                                      max_stations: int = 10,
+                                      large_pad_only: bool = False) -> dict[str, Any]:
+    """Shopping list for the NEXT orbital station tier + nearby stations selling them.
+
+    1. Reads orbital station progress from journals to determine next tier
+    2. Gets typical commodities needed for that tier
+    3. Searches Spansh for nearby stations with those commodities in supply
+    4. Returns prioritized shopping list with stations (verify prices in-game)
+
+    Use this when docked at the orbital construction site to see what to haul next.
+    """
+    try:
+        # Get orbital station progress
+        progress = journal_p.get_orbital_station_progress(journal_dir)
+        if not progress.get("found"):
+            return {"ok": True, "progress": progress,
+                    "shopping_list": [], "stations": [],
+                    "note": progress.get("hint", "No orbital station construction started yet.")}
+
+        orbital = progress.get("orbital_station", {})
+        next_tier = orbital.get("next_tier")
+        next_tier_name = orbital.get("next_tier_name")
+        next_tier_class = orbital.get("next_tier_class")
+
+        if not next_tier:
+            return {"ok": True, "progress": progress,
+                    "shopping_list": [], "stations": [],
+                    "note": "Dodec Starport complete! No further tiers."}
+
+        # Get typical commodities for next tier from logic
+        from ed_mcp.logic import colonisation as col_logic
+        tier_info = col_logic.get_next_orbital_tier(orbital.get("current_tier", 0))
+        if not tier_info:
+            return {"ok": False, "error": "Could not determine next tier"}
+
+        typical_commodities = tier_info.get("typical_commodities", [])
+
+        # Get current location for station search
+        loc = journal_p.get_location(journal_dir)
+        if not loc.get("found") or not loc.get("star_pos"):
+            return {"ok": True, "progress": progress,
+                    "shopping_list": typical_commodities,
+                    "stations": [],
+                    "warning": "Current location unknown. Cannot search nearby stations.",
+                    "next_tier": next_tier_name, "next_tier_class": next_tier_class}
+
+        coords = loc["star_pos"]
+        # Search nearby stations with markets
+        payload = spansh_p.nearest_stations(coords[0], coords[1], coords[2],
+                                           max_results=max_stations * 5)
+        stations = payload.get("results", [])
+
+        # Filter for stations that have markets and match pad requirement
+        filtered = []
+        for s in stations:
+            if not s.get("has_market"):
+                continue
+            if large_pad_only and not s.get("has_large_pad"):
+                continue
+            filtered.append(s)
+
+        # For each commodity, find stations with supply
+        from ed_mcp.logic import trade as trade_logic
+        shopping_results = {}
+        for comm in typical_commodities:
+            hits = trade_logic.match_market(filtered, comm, mode="buy", min_qty=1,
+                                           large_pad_only=large_pad_only)
+            if hits:
+                shopping_results[comm] = hits[:3]  # Top 3 per commodity
+
+        # Find stations covering multiple commodities
+        multi = trade_logic.match_multi_supply(filtered, {c: 100 for c in typical_commodities},
+                                               large_pad_only=large_pad_only)
+
+        return {"ok": True,
+                "next_tier": next_tier_name,
+                "next_tier_class": next_tier_class,
+                "next_tier_cp_target": orbital.get("next_tier_cp_target"),
+                "cp_earned": orbital.get("cp_earned"),
+                "cp_to_next_tier": orbital.get("cp_to_next_tier"),
+                "shopping_list": typical_commodities,
+                "commodity_stations": shopping_results,
+                "multi_commodity_stations": multi[:max_stations],
+                "note": "Spansh market snapshots; verify live prices/stock in-game before flying."}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+@mcp.tool()
 def get_stored_modules(journal_dir: str | None = None) -> dict[str, Any]:
     """Modules you own in storage, per station (StoredModules journal events).
 

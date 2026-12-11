@@ -41,6 +41,8 @@ The MCP server is configured in the global OpenCode config at `~/.config/opencod
 | `eddn_live_sample` | Live EDDN data |
 | `find_colonisation_candidates` | Zero-pop claimable systems |
 | `get_colony_progress` | Depot manifest + delivered/remaining + % from journals |
+| `get_orbital_station_progress` | Orbital station tier progress, CP earned, next tier commodities |
+| `get_orbital_station_shopping_list` | Next tier commodities + nearby stations selling them |
 | `station_services` | Services/pads/market for a named station (disambiguate by system) |
 | `get_exploration_log` | Survey ledger per system (COMPLETE/PARTIAL/VISITED) |
 | `system_scan_status` | Community catalog + value + your row for one system |
@@ -151,6 +153,12 @@ When a set of fixes is ready to ship:
 
 ### Outfitting/Module Gaps
 - [ ] **Module `ed_symbol` parsing in `find_module`**: Spansh outfitting uses `ed_symbol` like `Int_PowerPlant_Size5_Class5` — current `match_module()` searches raw name/ed_symbol but doesn't normalize. Could add parser similar to journal symbols.
+
+### Orbital Station Construction
+- [ ] **OrbitalStationConstructionDepot event parsing**: Added in `get_orbital_station_progress()` but needs live validation with real journal events once orbital construction starts.
+- [ ] **OrbitalStationContribution event parsing**: Added for tracking player contributions separately.
+- [ ] **Tier commodity lists**: Typical commodities per tier are estimates; need community verification for exact requirements.
+- [ ] **Construction Points (CP) formula**: Currently assumes 1 CP per tonne delivered; some commodities may grant bonus CP.
 
 ### Testing / Validation
 - [ ] **Unit tests for `cargo_capacity_of_modules()`**: Add `tests/test_journal.py` with fixtures for standard + large racks, fuel tanks, mixed loads.

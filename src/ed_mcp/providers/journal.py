@@ -533,6 +533,34 @@ def get_colony_progress(journal_dir: Path | str | None = None) -> dict[str, Any]
     return out
 
 
+def get_orbital_station_progress(journal_dir: Path | str | None = None) -> dict[str, Any]:
+    """Orbital station construction progress from journals.
+
+    Reads OrbitalStationConstructionDepot events (whole-construction-site
+    manifest, all haulers) plus OrbitalStationContribution events (yours only).
+    Returns current tier, CP earned, next tier target, and commodity requirements.
+    """
+    from ed_mcp.logic import colonisation as colony_logic
+    jdir = Path(journal_dir) if journal_dir else resolve_journal_dir()
+    if not jdir.exists():
+        return {"found": False, "journal_dir": str(jdir)}
+    depots = [ev for ev in _iter_events(jdir)
+              if ev.get("event") == "OrbitalStationConstructionDepot"]
+    contribs = [ev for ev in _iter_events(jdir)
+                if ev.get("event") == "OrbitalStationContribution"]
+    claims = [ev for ev in _iter_events(jdir)
+              if ev.get("event") in ("ColonisationSystemClaim",
+                                     "ColonisationBeaconDeployed")]
+    latest_ts = ""
+    for ev in _iter_events(jdir):
+        if ev.get("timestamp", "") > latest_ts:
+            latest_ts = ev.get("timestamp", "")
+    out = colony_logic.summarise_orbital_progress(depots, contribs, claims,
+                                                  now_iso=latest_ts or None)
+    out["journal_dir"] = str(jdir)
+    return out
+
+
 def get_exobiology_samples(
     journal_dir: Path | str | None = None,
     system_name: str | None = None,

@@ -9,6 +9,10 @@ import math
 from typing import Any
 
 
+# Module class (rating) letters: 1=E, 2=D, 3=C, 4=B, 5=A
+RATING_LETTER = {1: "E", 2: "D", 3: "C", 4: "B", 5: "A", 6: "A", 7: "A", 8: "A"}
+
+
 def distance_ly(a: dict[str, Any] | list | tuple,
                 b: dict[str, Any] | list | tuple) -> float:
     """Euclidean distance between two {x,y,z} coord sets."""
