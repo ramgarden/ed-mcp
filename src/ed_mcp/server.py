@@ -661,12 +661,13 @@ def get_orbital_station_shopping_list(journal_dir: str | None = None,
                                       search_radius_ly: float = 50.0,
                                       max_stations: int = 10,
                                       large_pad_only: bool = False) -> dict[str, Any]:
-    """Shopping list for the NEXT orbital station tier + nearby stations selling them.
+    """Shopping list for AFFORDABLE orbital facilities + nearby stations selling them.
 
-    1. Reads orbital station progress from journals to determine next tier
-    2. Gets typical commodities needed for that tier
-    3. Searches Spansh for nearby stations with those commodities in supply
-    4. Returns prioritized shopping list with stations (verify prices in-game)
+    1. Reads orbital station progress from journals (CP balance, built facilities)
+    2. Determines which facilities you can afford with current CP
+    3. Gets typical commodities needed for each affordable facility
+    4. Searches Spansh for nearby stations with those commodities in supply
+    5. Returns prioritized shopping list with stations (verify prices in-game)
 
     Use this when docked at the orbital construction site to see what to haul next.
     """
@@ -678,23 +679,27 @@ def get_orbital_station_shopping_list(journal_dir: str | None = None,
                     "shopping_list": [], "stations": [],
                     "note": progress.get("hint", "No orbital station construction started yet.")}
 
-        orbital = progress.get("orbital_station", {})
-        next_tier = orbital.get("next_tier")
-        next_tier_name = orbital.get("next_tier_name")
-        next_tier_class = orbital.get("next_tier_class")
+        cp_system = progress.get("cp_system", {})
+        cp_balance = cp_system.get("cp_balance", 0)
+        built_facilities = cp_system.get("built_facilities", [])
+        affordable = cp_system.get("affordable_facilities", [])
 
-        if not next_tier:
+        if not affordable:
             return {"ok": True, "progress": progress,
                     "shopping_list": [], "stations": [],
-                    "note": "Dodec Starport complete! No further tiers."}
+                    "note": f"Insufficient CP ({cp_balance}). Complete more facilities to earn CP rewards."}
 
-        # Get typical commodities for next tier from logic
+        # Get typical commodities for each affordable facility
         from ed_mcp.logic import colonisation as col_logic
-        tier_info = col_logic.get_next_orbital_tier(orbital.get("current_tier", 0))
-        if not tier_info:
-            return {"ok": False, "error": "Could not determine next tier"}
+        facility_commodities = {}
+        all_commodities = set()
+        for facility in affordable:
+            # Map facility to typical commodities based on tier/economy
+            comms = _get_facility_commodities(facility)
+            facility_commodities[facility["name"]] = comms
+            all_commodities.update(comms)
 
-        typical_commodities = tier_info.get("typical_commodities", [])
+        typical_commodities = sorted(all_commodities)
 
         # Get current location for station search
         loc = journal_p.get_location(journal_dir)
@@ -703,7 +708,8 @@ def get_orbital_station_shopping_list(journal_dir: str | None = None,
                     "shopping_list": typical_commodities,
                     "stations": [],
                     "warning": "Current location unknown. Cannot search nearby stations.",
-                    "next_tier": next_tier_name, "next_tier_class": next_tier_class}
+                    "cp_balance": cp_balance,
+                    "affordable_facilities": [f["name"] for f in affordable]}
 
         coords = loc["star_pos"]
         # Search nearby stations with markets
@@ -734,17 +740,45 @@ def get_orbital_station_shopping_list(journal_dir: str | None = None,
                                                large_pad_only=large_pad_only)
 
         return {"ok": True,
-                "next_tier": next_tier_name,
-                "next_tier_class": next_tier_class,
-                "next_tier_cp_target": orbital.get("next_tier_cp_target"),
-                "cp_earned": orbital.get("cp_earned"),
-                "cp_to_next_tier": orbital.get("cp_to_next_tier"),
+                "cp_balance": cp_balance,
+                "built_facilities": built_facilities,
+                "affordable_facilities": [f["name"] for f in affordable],
+                "facility_commodities": facility_commodities,
                 "shopping_list": typical_commodities,
                 "commodity_stations": shopping_results,
                 "multi_commodity_stations": multi[:max_stations],
                 "note": "Spansh market snapshots; verify live prices/stock in-game before flying."}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
+
+
+def _get_facility_commodities(facility: dict[str, Any]) -> list[str]:
+    """Map facility to typical commodities based on tier and economy."""
+    tier = facility.get("tier", 1)
+    economy = facility.get("economy", "Colony")
+
+    # Base commodities for all tiers
+    base = ["Steel", "Titanium", "Aluminium", "Polymers", "Ceramic Composites",
+            "Insulating Membrane", "Power Generators", "Computer Components",
+            "Robotics", "Resonating Separators", "Muon Imagers",
+            "H.E. Suits", "Water Purifiers", "Food Cartridges"]
+
+    if tier >= 2:
+        base += ["Construction Components", "Structural Alloys"]
+    if tier >= 3:
+        base += ["High-Tech Components", "Meta-Alloys"]
+        if facility.get("class") == "Dodec":
+            base += ["Advanced Catalysers", "Exquisite Focus Crystals"]
+
+    # Economy-specific additions
+    if economy == "Industrial":
+        base += ["Semiconductors", "Superconductors"]
+    elif economy == "Hightech":
+        base += ["Micro Controllers", "Neural Agents"]
+    elif economy == "Extraction":
+        base += ["Mineral Oil", "Rutile"]
+
+    return base
 
 
 @mcp.tool()

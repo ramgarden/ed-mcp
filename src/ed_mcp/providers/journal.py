@@ -538,12 +538,18 @@ def get_orbital_station_progress(journal_dir: Path | str | None = None) -> dict[
 
     Reads OrbitalStationConstructionDepot events (whole-construction-site
     manifest, all haulers) plus OrbitalStationContribution events (yours only).
-    Returns current tier, CP earned, next tier target, and commodity requirements.
+
+    CP System (per Elite Dangerous wiki):
+    - CP is a currency earned as REWARDS when facilities complete
+    - Initial colony (Planetary Port) gives 10 CP reward
+    - CP is SPENT to start new facility constructions
+    - Dodec costs 6 CP (first Tier 3 orbital)
     """
     from ed_mcp.logic import colonisation as colony_logic
     jdir = Path(journal_dir) if journal_dir else resolve_journal_dir()
     if not jdir.exists():
         return {"found": False, "journal_dir": str(jdir)}
+
     depots = [ev for ev in _iter_events(jdir)
               if ev.get("event") == "OrbitalStationConstructionDepot"]
     contribs = [ev for ev in _iter_events(jdir)
@@ -551,12 +557,38 @@ def get_orbital_station_progress(journal_dir: Path | str | None = None) -> dict[
     claims = [ev for ev in _iter_events(jdir)
               if ev.get("event") in ("ColonisationSystemClaim",
                                      "ColonisationBeaconDeployed")]
+
+    # Check if initial colony (Planetary Port) is complete for starting CP
+    colony_depots = [ev for ev in _iter_events(jdir)
+                     if ev.get("event") == "ColonisationConstructionDepot"]
+    colony_complete = any(d.get("ConstructionComplete", False) for d in colony_depots)
+
+    # Track completed orbital facilities from depot events
+    built_facilities = []
+    if colony_complete:
+        built_facilities.append("Planetary Port")
+
+    # Check for completed orbital constructions
+    for d in depots:
+        if d.get("ConstructionComplete", False):
+            # Would need to parse facility name from depot event
+            # For now, we can't determine which facility from depot alone
+            pass
+
+    # Starting CP balance: 10 CP from Planetary Port completion
+    cp_balance = 10 if colony_complete else 0
+
     latest_ts = ""
     for ev in _iter_events(jdir):
         if ev.get("timestamp", "") > latest_ts:
             latest_ts = ev.get("timestamp", "")
-    out = colony_logic.summarise_orbital_progress(depots, contribs, claims,
-                                                  now_iso=latest_ts or None)
+
+    out = colony_logic.summarise_orbital_progress(
+        depots, contribs, claims,
+        built_facilities=built_facilities,
+        cp_balance=cp_balance,
+        now_iso=latest_ts or None
+    )
     out["journal_dir"] = str(jdir)
     return out
 
