@@ -6,8 +6,11 @@ from ed_mcp.logic.colonisation import (
     summarise_orbital_progress,
     get_facility_by_name,
     get_facilities_by_tier,
-    calculate_cp_cost,
-    get_next_orbital_tier,
+    calculate_orbital_cp_cost,
+    calculate_planetary_cp_cost,
+    count_major_orbital_stations,
+    get_affordable_facilities,
+    find_optimal_path_to_dodec,
     ORBITAL_FACILITIES,
     PLANETARY_FACILITIES,
 )
@@ -235,6 +238,7 @@ def test_orbital_facility_definitions():
     coriolis = next(f for f in tier2 if f["class"] == "Coriolis")
     assert coriolis["cp_cost_first"] == 3
     assert coriolis["cp_reward"] == 1
+    assert coriolis["cp_cost_additional"] == 2  # Escalation per major station
 
     # Check Tier 3
     tier3 = get_facilities_by_tier(3, orbital=True)
@@ -242,6 +246,7 @@ def test_orbital_facility_definitions():
     dodec = next(f for f in tier3 if f["class"] == "Dodec")
     assert dodec["cp_cost_first"] == 6
     assert dodec["cp_reward"] == 8
+    assert dodec["cp_cost_additional"] == 6  # Escalation per major station
 
 
 def test_get_facility_by_name():
@@ -259,39 +264,95 @@ def test_get_facility_by_name():
     assert planetary_port["cp_reward"] == 10
 
 
-def test_calculate_cp_cost():
+def test_calculate_orbital_cp_cost():
     dodec = get_facility_by_name("Dodec", ORBITAL_FACILITIES)
-    # First Dodec costs 6 CP
-    assert calculate_cp_cost(dodec, 0) == 6
-    # Second Tier 3 station costs 6 + 6 = 12 CP
-    assert calculate_cp_cost(dodec, 1) == 12
-    # Third costs 18 CP
-    assert calculate_cp_cost(dodec, 2) == 18
-
     coriolis = get_facility_by_name("Coriolis", ORBITAL_FACILITIES)
-    # First Coriolis costs 3 CP
-    assert calculate_cp_cost(coriolis, 0) == 3
-    # Second Tier 2 costs 3 + 2 = 5
-    assert calculate_cp_cost(coriolis, 1) == 5
+    industrial = get_facility_by_name("Industrial Outpost", ORBITAL_FACILITIES)
+
+    # Tier 1 always costs 1
+    assert calculate_orbital_cp_cost(industrial, 0) == 1
+    assert calculate_orbital_cp_cost(industrial, 5) == 1
+
+    # Tier 2: 3 + 2*n where n = major orbitals already built
+    assert calculate_orbital_cp_cost(coriolis, 0) == 3   # 1st
+    assert calculate_orbital_cp_cost(coriolis, 1) == 5   # 2nd
+    assert calculate_orbital_cp_cost(coriolis, 2) == 7   # 3rd
+    assert calculate_orbital_cp_cost(coriolis, 3) == 9   # 4th
+
+    # Tier 3: 6 + 6*n where n = major orbitals already built
+    assert calculate_orbital_cp_cost(dodec, 0) == 6      # 1st
+    assert calculate_orbital_cp_cost(dodec, 1) == 12     # 2nd
+    assert calculate_orbital_cp_cost(dodec, 2) == 18     # 3rd
 
 
-def test_get_next_orbital_tier():
-    # With 10 CP (after Planetary Port), can afford Tier 3
-    affordable = get_next_orbital_tier(10, [])
-    dodec = next(f for f in affordable if f["class"] == "Dodec")
-    assert dodec["can_afford"] is True
-    assert dodec["cp_cost"] == 6
+def test_count_major_orbital_stations():
+    # Tier 1 don't count
+    assert count_major_orbital_stations(["Industrial Outpost", "Scientific Outpost"]) == 0
+    # Tier 2 count
+    assert count_major_orbital_stations(["Coriolis Starport"]) == 1
+    assert count_major_orbital_stations(["Coriolis Starport", "Asteroid Base"]) == 2
+    # Tier 3 count
+    assert count_major_orbital_stations(["Ocellus Starport"]) == 1
+    assert count_major_orbital_stations(["Dodec Starport"]) == 1
+    # Mixed
+    assert count_major_orbital_stations(["Industrial Outpost", "Coriolis Starport", "Dodec Starport"]) == 2
 
-    occulus = next(f for f in affordable if f["class"] == "Ocellus")
-    assert occulus["can_afford"] is True
 
-    # With 2 CP, can only afford Tier 1
-    affordable2 = get_next_orbital_tier(2, [])
-    tier1_affordable = [f for f in affordable2 if f["can_afford"] and f["tier"] == 1]
-    assert len(tier1_affordable) == 9  # All Tier 1 cost 1 CP
+def test_get_affordable_facilities():
+    # With 1 CP (starting), can afford Tier 1 (cost 1) and Tier 2 planetary (cost 1)
+    affordable = get_affordable_facilities(1, [])
+    
+    # Tier 1 orbital: all cost 1
+    tier1_affordable = [f for f in affordable if f["tier"] == 1 and f["is_orbital"]]
+    assert len(tier1_affordable) == 9
+    assert all(f["can_afford"] for f in tier1_affordable)
+    
+    # Tier 2 planetary: cost 1
+    tier2_planetary = [f for f in affordable if f["tier"] == 2 and not f["is_orbital"]]
+    assert len(tier2_planetary) == 3
+    assert all(f["can_afford"] for f in tier2_planetary)
+    
+    # Tier 2 orbital: cost 3 (not affordable with 1 CP)
+    tier2_orbital = [f for f in affordable if f["tier"] == 2 and f["is_orbital"]]
+    assert all(not f["can_afford"] for f in tier2_orbital)
+    
+    # Tier 3: cost 6 (not affordable with 1 CP)
+    tier3 = [f for f in affordable if f["tier"] == 3]
+    assert all(not f["can_afford"] for f in tier3)
 
-    tier3_affordable = [f for f in affordable2 if f["tier"] == 3]
-    assert all(not f["can_afford"] for f in tier3_affordable)
+
+def test_find_optimal_path_to_dodec():
+    # Starting with 1 CP (from Adams Landing), no facilities built
+    path = find_optimal_path_to_dodec(1, [])
+    
+    assert path["complete"] is True
+    assert path["starting_cp"] == 1
+    assert len(path["steps"]) > 0
+    
+    # Check final step is Dodec
+    final_step = path["steps"][-1]
+    assert final_step["action"] == "BUILD DODEC STARPORT"
+    assert final_step["facility"] == "Dodec Starport"
+    
+    # Should have built some facilities to earn CP first
+    build_steps = [s for s in path["steps"] if s["action"].startswith("BUILD") and s["facility"] != "Dodec Starport"]
+    assert len(build_steps) > 0
+    
+    # Should be Civilian Planetary Outpost (best CP farmer)
+    assert all(s["facility"] == "Civilian Planetary Outpost" for s in build_steps)
+    
+    # Net CP should be positive overall
+    total_net = sum(s.get("net_cp", 0) for s in build_steps)
+    # Plus Dodec net
+    dodec_step = final_step
+    total_net += dodec_step.get("net_cp", 0)
+    assert total_net > 0
+
+
+def test_find_optimal_path_to_dodec_already_built():
+    path = find_optimal_path_to_dodec(10, ["Dodec Starport"])
+    assert path["complete"] is True
+    assert "already built" in path["message"].lower()
 
 
 def test_summarise_orbital_depot():
@@ -317,10 +378,10 @@ def test_summarise_orbital_progress():
         {"timestamp": "2026-10-06T17:45:47Z", "event": "ColonisationSystemClaim", "StarSystem": "Col 359 Sector IZ-T a20-2"},
         {"timestamp": "2026-10-06T18:11:35Z", "event": "ColonisationBeaconDeployed"},
     ]
-    # After initial Planetary Port (10 CP reward), no facilities built yet
+    # After initial colony (Adams Landing) = 1 CP, no facilities built yet
     out = summarise_orbital_progress(depots, contribs, claims,
-                                     built_facilities=["Planetary Port"],
-                                     cp_balance=10,
+                                     built_facilities=[],
+                                     cp_balance=1,
                                      now_iso="2026-12-11T10:00:00Z")
     assert out["found"] is True
     assert out["claimed_system"] == "Col 359 Sector IZ-T a20-2"
@@ -328,10 +389,13 @@ def test_summarise_orbital_progress():
 
     # Check CP system
     cp_sys = out["cp_system"]
-    assert cp_sys["cp_balance"] == 10
-    assert "Planetary Port" in cp_sys["built_facilities"]
-    # Can afford Tier 3 (6 CP each)
-    affordable = cp_sys["affordable_facilities"]
-    dodec = next(f for f in affordable if f["class"] == "Dodec")
-    assert dodec["can_afford"] is True
-    assert dodec["cp_cost"] == 6
+    assert cp_sys["cp_balance"] == 1
+    assert cp_sys["built_facilities"] == []
+    assert cp_sys["major_orbital_count"] == 0
+    assert cp_sys["dodec_cost"] == 6  # First Dodec costs 6 CP
+    assert cp_sys["cp_to_dodec"] == 5  # Need 5 more CP
+    
+    # Check optimal path exists
+    path = cp_sys["optimal_path_to_dodec"]
+    assert path["complete"] is True
+    assert path["starting_cp"] == 1
